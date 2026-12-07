@@ -199,6 +199,8 @@ Ninguna FK usa `SET NULL`: ninguna relación es opcional del lado dependiente sa
 * Participación total: todo cliente con al menos una sucursal; todo empleado con su subtipo.
 * Que `transaccion.id_sucursal` coincida con la sede del cajero **en la fecha** de la operación.
 
+> **Implementado en la Entrega 3:** la actualización de saldo, el impuesto, la inmutabilidad del historial y la validación cajero–sucursal están en `007_funciones_negocio.sql` y `008_triggers_auditoria.sql`; ver `03_punto2_funcionalidad_avanzada.md`. La participación total (todo cliente con sucursal, todo empleado con subtipo) queda pendiente.
+
 ---
 
 ## 6. Notas para la auditoría de normalización (punto 4 de la Entrega 2)
@@ -219,12 +221,12 @@ Se evitó a propósito: salario guardado por empleado (derivado de `salario_mini
 ./scripts/reconstruir_bd.sh banco_sierra_nevada
 ```
 
-Elimina y crea la base, ejecuta `database/migrations/001…006` en orden y luego `database/seeds/001_datos_semilla.sql`. Las credenciales se toman de las variables de entorno de PostgreSQL (`PGUSER`, `PGPASSWORD`…) o de `~/.pgpass`; **nunca** se escriben en el repositorio.
+Elimina y crea la base, ejecuta `database/migrations/001…009` en orden y luego `database/seeds/001_datos_semilla.sql`. Las credenciales se toman de las variables de entorno de PostgreSQL (`PGUSER`, `PGPASSWORD`…) o de `~/.pgpass`; **nunca** se escriben en el repositorio.
 
 Estructura sugerida del repositorio:
 
 ```
-database/migrations/   001…006 (no se editan una vez aplicadas; se corrigen con la siguiente)
+database/migrations/   001…009 (no se editan una vez aplicadas; se corrigen con la siguiente)
 database/seeds/        datos ficticios
 docs/                  este documento, diccionario, diagramas (.drawio)
 scripts/               reconstruir_bd.sh

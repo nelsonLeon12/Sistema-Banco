@@ -1,8 +1,8 @@
 # Banco Sierra Nevada — Diccionario de datos
 
-Refleja el esquema implementado en `db/migrations/001…006`. Convenciones: **PK** clave primaria · **FK** clave foránea · **UQ** única · `NN` NOT NULL · `N` admite NULL.
+Refleja el esquema implementado en `database/migrations/001…009`. Convenciones: **PK** clave primaria · **FK** clave foránea · **UQ** única · `NN` NOT NULL · `N` admite NULL.
 
-> **Datos personales (para la Entrega 3):** `persona.cedula`, nombres y apellidos, `fecha_nacimiento`, `correo_electronico` y `persona_telefono.telefono`. El saldo y las transacciones son información financiera sensible. En el repositorio solo hay datos ficticios.
+> **Datos personales (PII):** están identificados columna por columna en la sección final “Datos personales y medidas de protección”. En el repositorio solo hay datos ficticios.
 
 ---
 
@@ -153,6 +153,21 @@ Impuesto (4x1000) cobrado sobre una transacción concreta. Solo existe si la tas
 | tasa_aplicada | NUMERIC(6,5) | NN | | Tasa vigente al momento de la operación. |
 | valor_impuesto | NUMERIC(14,2) | NN | | Pesos cobrados, adicionales al monto. La cuenta origen se debita `monto + valor_impuesto`. |
 
+### auditoria_cuenta
+Bitácora de cambios de saldo y estado de las cuentas (tabla append-only generada por trigger).
+
+| Columna | Tipo | Nulo | Clave | Significado de negocio |
+|---|---|---|---|---|
+| id_auditoria | BIGINT (identity) | NN | PK | Identificador del evento. |
+| fecha_hora | TIMESTAMPTZ | NN | | Momento del cambio. |
+| usuario_bd | NAME | NN | | Usuario de sesión que ejecutó el cambio. |
+| operacion | VARCHAR(6) | NN | | `INSERT`, `UPDATE` o `DELETE`. |
+| numero_cuenta | VARCHAR(10) | NN | | Cuenta afectada. |
+| saldo_anterior | NUMERIC(16,2) | N | | Saldo antes del cambio; NULL en un INSERT. |
+| saldo_nuevo | NUMERIC(16,2) | N | | Saldo después del cambio; NULL en un DELETE. |
+| estado_anterior | VARCHAR(10) | N | | Estado antes del cambio. |
+| estado_nuevo | VARCHAR(10) | N | | Estado después del cambio. |
+
 ---
 
 ### Vistas
@@ -161,3 +176,29 @@ Impuesto (4x1000) cobrado sobre una transacción concreta. Solo existe si la tas
 |---|---|
 | `v_persona_edad` | Cédula, nombre completo, fecha de nacimiento y **edad calculada**. |
 | `v_remuneracion_empleado` | Por empleado: remuneración mensual (salario mínimo del año + bono para cajeros; salario mínimo para servicios generales) o valor por hora (vigilantes). |
+| `v_cuenta_operativa` | Cuenta, sucursal, fecha de apertura, saldo y estado; **sin cédula del titular**. La usa el rol de aplicación. |
+| `v_analisis_transacciones` | Detalle de movimientos con cuentas y cajero **enmascarados**; sin nombres ni datos de contacto. La usa el rol de análisis. |
+| `v_analisis_recaudo_sucursal` | Agregado mensual por sucursal: número de transacciones, montos por tipo e impuesto recaudado. Sin datos personales. |
+
+---
+
+## Datos personales (PII) y medidas de protección
+
+Estas columnas contienen datos personales o información financiera sensible. La medida principal es que **ningún rol de aplicación accede a las tablas base**: la aplicación pasa por funciones y vistas; el análisis solo ve las vistas enmascaradas/agregadas.
+
+| Columna | Categoría | Medida que la protege |
+|---|---|---|
+| `persona.cedula` | Identificador personal | Sin `SELECT` para `rol_app_banco` ni `rol_analisis`; la app opera con número de cuenta |
+| `persona.primer_nombre`, `persona.segundo_nombre` | Nombre | Sin grant sobre `persona`; excluidos de las vistas de análisis |
+| `persona.primer_apellido`, `persona.segundo_apellido` | Apellido | Sin grant sobre `persona`; excluidos de las vistas de análisis |
+| `persona.fecha_nacimiento` | Fecha de nacimiento | Sin grant sobre `persona`; excluida de las vistas de análisis |
+| `persona.correo_electronico` | Contacto | Sin grant sobre `persona`; excluido de las vistas |
+| `persona_telefono.telefono` | Contacto | Sin grant sobre `persona_telefono`; excluido de las vistas |
+| `cuenta.cedula_titular` | Vínculo con persona | Sin grant sobre `cuenta`; `v_cuenta_operativa` no la expone |
+| `cuenta.numero_cuenta` | Dato financiero sensible | En `v_analisis_transacciones` se muestra como `****` + últimos 4 |
+| `cuenta.saldo` | Dato financiero sensible | Solo el rol de aplicación, mediante `v_cuenta_operativa` |
+| `transaccion.cedula_cajero` | Identificador de empleado | En `v_analisis_transacciones` se muestra como `***` + últimos 3 |
+| `transaccion.monto` | Dato financiero sensible | El análisis lo ve sin identidad del cliente y agregado por sucursal |
+| `auditoria_cuenta` (saldos y estados) | Dato financiero sensible | Sin grants para roles de aplicación |
+
+Las mismas columnas están marcadas en la base con `COMMENT ON COLUMN`, de modo que la advertencia queda en el catálogo del motor. El detalle de roles, vistas y pruebas está en `04_punto3_seguridad.md`.

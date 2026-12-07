@@ -18,7 +18,7 @@ CREATE TABLE persona (
     CONSTRAINT ck_persona_cedula
         CHECK (cedula ~ '^[0-9]{6,10}$'),
     CONSTRAINT ck_persona_mayor_edad
-        CHECK (fecha_nacimiento <= CURRENT_DATE - INTERVAL '18 years'),
+        CHECK (fecha_nacimiento <= CURRENT_DATE - INTERVAL '18 years')
 );
 
 
