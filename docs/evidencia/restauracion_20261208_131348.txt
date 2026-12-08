@@ -1,0 +1,51 @@
+==============================================================
+ EVIDENCIA DE RESTAURACIÓN · Banco Sierra Nevada
+==============================================================
+Fecha          : 2026-12-08 13:13:49 HPS
+Servidor       : PostgreSQL 18.6 on x86_64-windows, compiled by msvc-19.44.35229, 64-bit
+pg_dump        : pg_dump (PostgreSQL) 18.6
+Base de origen : banco_sierra_nevada
+Base de prueba : banco_sierra_nevada_restauracion_test (debe estar vacía antes de restaurar)
+
+--- 1. Respaldo de la base de origen
+    [2026-12-08 13:13:50] Respaldando 'banco_sierra_nevada' -> /tmp/tmp.aE1OeqZHpq/banco_sierra_nevada_20261208_131350.dump
+      OK  archivo legible (73329 bytes)
+      OK  checksum guardado
+      OK  roles respaldados -> roles_20261208_131350.sql
+    [2026-12-08 13:13:53] Respaldo terminado: /tmp/tmp.aE1OeqZHpq/banco_sierra_nevada_20261208_131350.dump
+
+--- 2. Base de prueba vacía
+    Tablas en 'banco_sierra_nevada_restauracion_test' antes de restaurar: 0
+
+--- 3. Restauración
+    Restauración completada en 1 s (tiempo de recuperación medido)
+
+--- 4. Comparación origen vs. restaurada
+    MÉTRICA                           ORIGEN             RESTAURADA         ESTADO
+    control.suma_impuestos             128400.00          128400.00          OK
+    control.suma_saldos                68271600.00        68271600.00        OK
+    filas.auditoria_cuenta             28                 28                 OK
+    filas.cajero                       5                  5                  OK
+    filas.cliente                      13                 13                 OK
+    filas.cliente_sucursal             15                 15                 OK
+    filas.cuenta                       14                 14                 OK
+    filas.empleado                     9                  9                  OK
+    filas.empresa_seguridad            2                  2                  OK
+    filas.impuesto_transaccion         21                 21                 OK
+    filas.persona                      21                 21                 OK
+    filas.persona_telefono             24                 24                 OK
+    filas.salario_minimo               2                  2                  OK
+    filas.servicios_generales          2                  2                  OK
+    filas.sucursal                     4                  4                  OK
+    filas.tipo_transaccion             3                  3                  OK
+    filas.transaccion                  43                 43                 OK
+    filas.vigilante_contratista        2                  2                  OK
+    objetos.funciones                  6                  6                  OK
+    objetos.indices                    30                 30                 OK
+    objetos.privilegios_a_roles        5                  5                  OK
+    objetos.restricciones              125                125                OK
+    objetos.tablas                     16                 16                 OK
+    objetos.triggers                   4                  4                  OK
+    objetos.vistas                     6                  6                  OK
+
+RESULTADO: RESTAURACIÓN VERIFICADA. Todas las métricas coinciden con el origen.

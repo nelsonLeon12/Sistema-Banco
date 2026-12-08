@@ -1,37 +1,35 @@
--- 007_consultas_simples.sql (PostgreSQL; requiere 001 a 006)
+-- =====================================================================
+-- 005_vistas_base.sql
+-- Vistas que materializan atributos DERIVADOS del modelo conceptual
+-- (edad y remuneración). No almacenan datos redundantes.
+-- =====================================================================
+BEGIN;
 
--- 1. total de usuarios
-SELECT (SELECT COUNT(*) FROM persona)  AS total_personas,
-       (SELECT COUNT(*) FROM cliente)  AS total_clientes,
-       (SELECT COUNT(*) FROM empleado) AS total_empleados;
+-- Edad calculada a partir de la fecha de nacimiento.
+CREATE VIEW v_persona_edad AS
+SELECT p.cedula,
+       concat_ws(' ', p.primer_nombre, p.segundo_nombre,
+                      p.primer_apellido, p.segundo_apellido) AS nombre_completo,
+       p.fecha_nacimiento,
+       EXTRACT(YEAR FROM age(CURRENT_DATE, p.fecha_nacimiento))::INT AS edad
+FROM persona p;
 
--- 2. solo cajeros (cedula, nombre, lo q gana)
-SELECT cedula,
-       (SELECT primer_nombre FROM persona WHERE persona.cedula = cajero.cedula) AS primer_nombre,
-       ((SELECT valor_mensual FROM salario_minimo WHERE anio = EXTRACT(YEAR FROM CURRENT_DATE)) + bono_mensual) AS lo_que_gana
-FROM cajero;
+-- Remuneración de cada empleado según su tipo:
+--   CAJERO              → salario mínimo del año en curso + bono
+--   SERVICIOS_GENERALES → salario mínimo del año en curso
+--   VIGILANTE           → se paga por hora (remuneracion_mensual queda NULL)
+CREATE VIEW v_remuneracion_empleado AS
+SELECT e.cedula,
+       e.id_sucursal,
+       e.tipo_empleado,
+       CASE e.tipo_empleado
+            WHEN 'CAJERO'              THEN sm.valor_mensual + c.bono_mensual
+            WHEN 'SERVICIOS_GENERALES' THEN sm.valor_mensual
+       END AS remuneracion_mensual,
+       v.valor_hora
+FROM empleado e
+LEFT JOIN cajero c                ON c.cedula = e.cedula
+LEFT JOIN vigilante_contratista v ON v.cedula = e.cedula
+LEFT JOIN salario_minimo sm       ON sm.anio = EXTRACT(YEAR FROM CURRENT_DATE)::SMALLINT;
 
--- 3. solo servicios generales (cedula, nombre, lo q gana)
-SELECT cedula,
-       (SELECT primer_nombre FROM persona WHERE persona.cedula = servicios_generales.cedula) AS primer_nombre,
-       (SELECT valor_mensual FROM salario_minimo WHERE anio = EXTRACT(YEAR FROM CURRENT_DATE)) AS lo_que_gana
-FROM servicios_generales;
-
--- 4. vigilantes contratistas (cedula, nombre, valor por hora)
-SELECT cedula,
-       (SELECT primer_nombre FROM persona WHERE persona.cedula = vigilante_contratista.cedula) AS primer_nombre,
-       valor_hora
-FROM vigilante_contratista;
-
--- 5. los 10 clientes con mas dinero
-SELECT cedula_titular AS cedula,
-       (SELECT primer_nombre FROM persona WHERE persona.cedula = cuenta.cedula_titular) AS nombre,
-       SUM(saldo) AS saldo_total
-FROM cuenta
-GROUP BY cedula_titular
-ORDER BY saldo_total DESC
-LIMIT 10;
-
--- 6. total de dinero guardado en el banco
-SELECT SUM(saldo) AS total_dinero_banco
-FROM cuenta;	
+COMMIT;

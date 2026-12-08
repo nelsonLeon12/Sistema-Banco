@@ -1,6 +1,6 @@
 # Banco Sierra Nevada — Diccionario de datos
 
-Refleja el esquema implementado en `database/migrations/001…009`. Convenciones: **PK** clave primaria · **FK** clave foránea · **UQ** única · `NN` NOT NULL · `N` admite NULL.
+Refleja el esquema implementado en `database/migrations/001…012`. Convenciones: **PK** clave primaria · **FK** clave foránea · **UQ** única · `NN` NOT NULL · `N` admite NULL.
 
 > **Datos personales (PII):** están identificados columna por columna en la sección final “Datos personales y medidas de protección”. En el repositorio solo hay datos ficticios.
 
@@ -179,6 +179,26 @@ Bitácora de cambios de saldo y estado de las cuentas (tabla append-only generad
 | `v_cuenta_operativa` | Cuenta, sucursal, fecha de apertura, saldo y estado; **sin cédula del titular**. La usa el rol de aplicación. |
 | `v_analisis_transacciones` | Detalle de movimientos con cuentas y cajero **enmascarados**; sin nombres ni datos de contacto. La usa el rol de análisis. |
 | `v_analisis_recaudo_sucursal` | Agregado mensual por sucursal: número de transacciones, montos por tipo e impuesto recaudado. Sin datos personales. |
+| `v_saldo_consolidado_cliente` | Por cliente: cédula, nombre completo, número de cuentas, cuentas activas y **saldo total** (0 si no tiene cuentas). Contiene datos personales: no se otorga a ningún rol de aplicación. |
+
+---
+
+### Índices (migración 012)
+
+PostgreSQL crea índices solo para PK y UNIQUE; el resto se declara. La evidencia medida está en `07_auditoria_normalizacion_consultas_indices.md`.
+
+| Índice | Tabla (columnas) | Para qué consulta |
+|---|---|---|
+| `ix_transaccion_cuenta_origen` | `transaccion (cuenta_origen)` | Movimientos de una cuenta; estado de cuenta |
+| `ix_transaccion_cuenta_destino` | `transaccion (cuenta_destino)` | Ídem (se combinan con BitmapOr) |
+| `ix_transaccion_sucursal_fecha` | `transaccion (id_sucursal, fecha_hora)` | Movimiento o recaudo de una sucursal en un rango de fechas |
+| `ix_transaccion_cajero` | `transaccion (cedula_cajero)` | Operaciones por cajero; verificación de la FK a `cajero` |
+| `ix_cuenta_titular` | `cuenta (cedula_titular, id_sucursal)` | Cuentas de un cliente; FK compuesta a `cliente_sucursal` |
+| `ix_empleado_sucursal` | `empleado (id_sucursal)` | Personal de una sucursal |
+| `ix_cliente_sucursal_sucursal` | `cliente_sucursal (id_sucursal)` | Clientes registrados en una sucursal |
+| `ix_vigilante_empresa` | `vigilante_contratista (nit_empresa)` | Vigilantes de una empresa de seguridad |
+
+Los índices de la bitácora (`ix_auditoria_cuenta_fecha`, `ix_auditoria_cuenta_numero`) los crea la migración 008.
 
 ---
 
@@ -200,5 +220,7 @@ Estas columnas contienen datos personales o información financiera sensible. La
 | `transaccion.cedula_cajero` | Identificador de empleado | En `v_analisis_transacciones` se muestra como `***` + últimos 3 |
 | `transaccion.monto` | Dato financiero sensible | El análisis lo ve sin identidad del cliente y agregado por sucursal |
 | `auditoria_cuenta` (saldos y estados) | Dato financiero sensible | Sin grants para roles de aplicación |
+
+Las vistas `v_persona_edad`, `v_remuneracion_empleado` y `v_saldo_consolidado_cliente` exponen cédula y nombre (y remuneración); **no se otorgan a ningún rol**, por lo que solo las ve el propietario de la base.
 
 Las mismas columnas están marcadas en la base con `COMMENT ON COLUMN`, de modo que la advertencia queda en el catálogo del motor. El detalle de roles, vistas y pruebas está en `04_punto3_seguridad.md`.
