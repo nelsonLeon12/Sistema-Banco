@@ -171,14 +171,14 @@ Qué hace, en orden:
 >
 > | Dato | Valor |
 > |---|---|
-> | Fecha de la prueba | |
-> | Servidor / versión | |
+> | Fecha de la prueba | 2026-12-08 13:13:49 HPS|
+> | Servidor / versión | PostgreSQL 18.6 on x86_64-windows, compiled by msvc-19.44.35229, 64-bit|
 > | Tablas en la base de prueba antes de restaurar | 0 |
-> | Tiempo de restauración | |
-> | Métricas comparadas / coincidentes | |
+> | Tiempo de restauración | 1s|
+> | Métricas comparadas / coincidentes | 26/26|
 > | Resultado | RESTAURACIÓN VERIFICADA |
 >
-> El informe completo está en `docs/evidencia/restauracion_<fecha>.txt` (se versiona en Git, porque **no** contiene datos: solo conteos).
+> El informe completo está en `docs/evidencia/restauracion_20261208_131348.txt` (se versiona en Git, porque **no** contiene datos: solo conteos).
 
 **Importante:** generen la evidencia con la base **final** (migraciones 001 a 012 y datos semilla). Con ella, las métricas de funciones (6), triggers (4), vistas (6), índices (30) y privilegios a roles (5) dejan de ser cero y la prueba demuestra que también se recupera la lógica y los permisos, no solo las tablas. Valores esperados de referencia: 16 tablas, 68 restricciones, 43 transacciones, 28 filas de auditoría, suma de saldos 68.271.600,00 y suma de impuestos 128.400,00.
 
