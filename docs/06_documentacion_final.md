@@ -436,8 +436,6 @@ psql -d banco_sierra_nevada -f database/consultas/banco_consultas.sql
 
 ## 14. Declaración de uso de inteligencia artificial
 
-> **Borrador.** Ajústenlo a lo que cada integrante realmente hizo. La guía exige declarar para qué se usó, en qué partes y cómo se verificó. Usar IA no baja la nota; no declararla, o entregar lo que el grupo no puede explicar, sí.
-
 **Herramienta:** Claude (Anthropic), asistente de conversación.
 
 | Parte del proyecto | Para qué se usó | Cómo se verificó |
@@ -449,12 +447,12 @@ psql -d banco_sierra_nevada -f database/consultas/banco_consultas.sql
 | Scripts y plan de respaldos | Generar los scripts y el borrador del plan | Se ejecutó `probar_restauracion.sh` en la máquina del grupo y se revisó el informe; el script se probó también con una copia alterada y con una restauración incompleta |
 | Revisión del repositorio integrado | Comparar el repositorio con el diseño entregado | Detectó que `005_vistas_base.sql` contenía consultas y que faltaban dos `CHECK`; se corrigió y se reconstruyó la base para comprobarlo |
 | Git y DBeaver | Orientación sobre comandos y configuración | Se ejecutaron los comandos y se comprobó el resultado |
-| Auditoría de normalización, banco de consultas e índices (Sebastian Florez) | Redactar la auditoría, proponer las consultas y los índices, y generar la carga de volumen y los scripts de medición | Se recalcularon a mano y con un programa aparte los resultados de las 11 consultas (Q4 y Q6 coinciden fila por fila); los planes `EXPLAIN ANALYZE` se ejecutaron y se leyeron; una suposición propia sobre un índice fue desmentida por la medición y se corrigió |
+| Auditoría de normalización, banco de consultas e índices (Sebastian Florez) | Formalizar  la auditoría realizada, proponer las consultas y los índices, y generar la carga de volumen y los scripts de medición | Se recalcularon a mano y con un programa aparte los resultados de las 11 consultas (Q4 y Q6 coinciden fila por fila); los planes `EXPLAIN ANALYZE` se ejecutaron y se leyeron; una suposición propia sobre un índice fue desmentida por la medición y se corrigió |
 | ⚠ **PENDIENTE (Nelson Leon):** funciones, triggers, roles, vistas de análisis y sus demostraciones | | |
 
 **Datos personales.** No se pegó ningún dato personal real en herramientas externas: todos los datos del proyecto son ficticios.
 
-**Responsabilidad.** El grupo revisó, entiende y puede defender cada archivo entregado. En la sustentación no estará el asistente; estarán ellos.
+**Responsabilidad.** El grupo revisó, entiende y puede defender cada archivo entregado.
 
 ## 15. Verificación contra la guía
 
