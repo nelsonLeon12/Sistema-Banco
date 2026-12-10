@@ -199,7 +199,7 @@ Ninguna FK usa `SET NULL`: ninguna relación es opcional del lado dependiente sa
 * Participación total: todo cliente con al menos una sucursal; todo empleado con su subtipo.
 * Que `transaccion.id_sucursal` coincida con la sede del cajero **en la fecha** de la operación.
 
-> **Implementado en la Entrega 3:** la actualización de saldo, el impuesto, la inmutabilidad del historial y la validación cajero–sucursal están en `007_funciones_negocio.sql` y `008_triggers_auditoria.sql`; ver `03_punto2_funcionalidad_avanzada.md`. La participación total (todo cliente con sucursal, todo empleado con subtipo) queda pendiente.
+> **Implementado en la Entrega 3:** la actualización de saldo, el impuesto, la inmutabilidad del historial y la validación cajero–sucursal están en `007_procedimientos_negocio.sql` y `008_triggers_auditoria.sql`; ver `03_punto2_funcionalidad_avanzada.md`. La participación total (todo cliente con sucursal, todo empleado con subtipo) queda pendiente.
 
 ---
 

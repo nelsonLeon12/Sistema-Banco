@@ -1,5 +1,6 @@
 -- =====================================================================
 -- Demostración del punto 2: operación transaccional "todo o nada"
+-- con los procedimientos sp_registrar_deposito y sp_registrar_retiro.
 --
 -- Uso:
 --   psql -v ON_ERROR_STOP=1 -d banco_sierra_nevada \
@@ -24,49 +25,41 @@ BEGIN;
 
 \echo ''
 \echo '=============================================================='
-\echo ' CASO A: transferencia válida de 250.000 desde ...0001 a ...0003'
-\echo ' Impuesto 4x1000 = 1.000; la cuenta origen se debita 251.000.'
+\echo ' CASO A: depósito válido de 250.000 en ...0001'
 \echo '=============================================================='
-SELECT fn_registrar_transaccion(
-           'TRANSFERENCIA', 250000, '4001000001', '4001000003', '52318076', 1
-       ) AS id_transaccion;
+CALL sp_registrar_deposito('4001000001', 250000, '52318076', 1);
 
 SELECT numero_cuenta, saldo
 FROM cuenta
 WHERE numero_cuenta IN ('4001000001','4001000003')
 ORDER BY numero_cuenta;
 
-\echo '-- El hecho y su impuesto quedaron registrados:'
-SELECT t.id_transaccion, t.tipo_transaccion, t.monto,
-       i.tasa_aplicada, i.valor_impuesto
+\echo '-- El hecho quedó registrado:'
+SELECT t.id_transaccion, t.tipo_transaccion, t.monto, t.cuenta_destino
 FROM transaccion t
-LEFT JOIN impuesto_transaccion i ON i.id_transaccion = t.id_transaccion
-WHERE t.id_transaccion = currval(pg_get_serial_sequence('transaccion', 'id_transaccion'));
+ORDER BY t.id_transaccion DESC
+LIMIT 1;
 
 \echo ''
 \echo '=============================================================='
 \echo ' CASO B: secuencia de negocio con una segunda operación inválida'
-\echo ' 1) transferencia válida de 300.000 desde ...0004 a ...0008'
-\echo ' 2) retiro imposible por 999.999.999,99 desde ...0008'
+\echo ' 1) depósito válido de 300.000 en ...0004'
+\echo ' 2) retiro imposible por 999.999.999,99 desde ...0004'
 \echo '=============================================================='
-SELECT fn_registrar_transaccion(
-           'TRANSFERENCIA', 300000, '4001000004', '4001000008', '1065537219', 1
-       ) AS id_primera_operacion;
+CALL sp_registrar_deposito('4001000004', 300000, '1065537219', 1);
 
 DO $$
 BEGIN
-    -- Esta llamada debe fallar por saldo insuficiente.
-    PERFORM fn_registrar_transaccion(
-        'RETIRO', 999999999.99, '4001000008', NULL, '1065537219', 1
-    );
-    RAISE EXCEPTION 'La operación inválida no fue rechazada';
+    -- Este retiro debe fallar por saldo insuficiente.
+    CALL sp_registrar_retiro('4001000004', 999999999.99, '1065537219', 1);
+    RAISE EXCEPTION 'El retiro inválido no fue rechazado';
 EXCEPTION
     WHEN OTHERS THEN
         RAISE NOTICE 'Segunda operación rechazada: %', SQLERRM;
 END;
 $$;
 
-\echo '-- La primera operación del caso B SÍ está aplicada dentro de la transacción:'
+\echo '-- El depósito del caso B SÍ está aplicado dentro de la transacción:'
 SELECT numero_cuenta, saldo
 FROM cuenta
 WHERE numero_cuenta IN ('4001000004','4001000008')
@@ -94,8 +87,7 @@ WHERE numero_cuenta IN ('4001000001','4001000003','4001000004','4001000008')
 ORDER BY numero_cuenta;
 
 \echo ''
-\echo 'Sin BEGIN/COMMIT, cada llamada se confirmaría por separado:'
-\echo 'la primera transferencia del caso B quedaría aplicada aunque la'
-\echo 'segunda falle, y el banco quedaría con una salida de dinero sin'
-\echo 'la contrapartida de la operación completa. El ROLLBACK demuestra'
-\echo 'que la secuencia se revierte entera.'
+\echo 'Sin BEGIN/ROLLBACK, cada CALL se confirmaría por separado:'
+\echo 'el depósito del caso B quedaría aplicado aunque el retiro falle,'
+\echo 'y el banco quedaría con un ingreso sin la operación completa.'
+\echo 'El ROLLBACK demuestra que la secuencia se revierte entera.'

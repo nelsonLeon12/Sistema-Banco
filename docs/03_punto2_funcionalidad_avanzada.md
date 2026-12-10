@@ -1,95 +1,63 @@
-# Punto 2 — Funcionalidad avanzada
+# Punto 2 — Procedimientos, triggers y operación transaccional
 
 **Banco Sierra Nevada · Entrega 3 · PostgreSQL 16+**
 
-Este documento cubre el punto 2 de la guía: **dos funciones** (al menos una en PL/pgSQL), **dos triggers justificados** y **una operación transaccional demostrada**. Todo está implementado en:
+Este documento cubre el punto 2: **dos procedimientos** ejecutables con `CALL`, **triggers justificados** y **una operación transaccional demostrada**. Todo está implementado en:
 
 | Archivo | Contenido |
 |---|---|
-| `database/migrations/007_funciones_negocio.sql` | Funciones de dominio |
+| `database/migrations/007_procedimientos_negocio.sql` | `sp_registrar_deposito` y `sp_registrar_retiro` |
 | `database/migrations/008_triggers_auditoria.sql` | Triggers, auditoría e inmutabilidad |
 | `docs/demos/punto2_operacion_transaccional.sql` | Demostración ejecutable de la operación todo-o-nada |
 
-La base se reconstruye con `./scripts/reconstruir_bd.sh` (ejecuta `001…009` y el seed). La demostración se corre con:
+La base se reconstruye con `./scripts/reconstruir_bd.sh` (ejecuta `001…012` y el seed). La demostración se corre con:
 
 ```bash
 psql -v ON_ERROR_STOP=1 -d banco_sierra_nevada \
      -f docs/demos/punto2_operacion_transaccional.sql
 ```
 
+> **Funciones y procedimientos.** Las funciones de negocio de la versión anterior (`fn_registrar_transaccion`, `fn_historial_cuenta`, `fn_impuesto_transaccion`) se eliminaron. En PostgreSQL un procedimiento se invoca con `CALL` y puede confirmar o revertir su propio trabajo; una función se invoca con `SELECT`. Las únicas funciones que quedan son las de trigger (`fn_validar_transaccion`, `fn_auditar_cuenta`, `fn_transaccion_inmutable`), porque PostgreSQL exige que un trigger llame a una función que devuelva `trigger`.
+
 ---
 
-## 1. Funciones
+## 1. Procedimientos
 
-| Función | Lenguaje | Qué encapsula | Por qué existe |
-|---|---|---|---|
-| `fn_registrar_transaccion(...)` | **PL/pgSQL** | Validar, insertar el hecho, calcular/insertar el impuesto y mover los dos saldos | Es la operación central del banco; debe ser atómica y no depender de que la aplicación recuerde cuatro pasos |
-| `fn_historial_cuenta(...)` | SQL (STABLE) | Movimientos de una cuenta con cargo, abono, impuesto y saldo acumulado | El estado de cuenta es una consulta de negocio recurrente; se centraliza para que la aplicación no reimplemente la regla del 4x1000 |
-| `fn_impuesto_transaccion(...)` | SQL (STABLE) | Tasa vigente del catálogo y redondeo a dos decimales | Única fuente de verdad del impuesto; evita que el cálculo se duplique |
+| Procedimiento | Qué hace | Qué valida |
+|---|---|---|
+| `sp_registrar_deposito(p_cuenta_destino, p_monto, p_cedula_cajero, p_id_sucursal)` | Registra el hecho y suma el monto al saldo | Monto positivo; cuenta existente y `ACTIVA`; cajero existente y de la sucursal |
+| `sp_registrar_retiro(p_cuenta_origen, p_monto, p_cedula_cajero, p_id_sucursal)` | Registra el hecho, cobra el 4x1000 y resta `monto + impuesto` | Monto positivo; cuenta existente, `ACTIVA` y con saldo suficiente; cajero existente y de la sucursal |
 
-### 1.1 `fn_registrar_transaccion` (PL/pgSQL)
+Ambos son `SECURITY DEFINER` y fijan `search_path = public, pg_temp`: el rol de la aplicación ejecuta el procedimiento, pero no tiene `INSERT`/`UPDATE` directo sobre las tablas. Todos los parámetros llevan prefijo `p_`, así que ninguno se confunde con una columna.
 
-Firma:
+### 1.1 `sp_registrar_deposito`
 
 ```sql
-fn_registrar_transaccion(
-    p_tipo_transaccion VARCHAR,
-    p_monto            NUMERIC,
-    p_cuenta_origen    VARCHAR,
-    p_cuenta_destino   VARCHAR,
-    p_cedula_cajero    VARCHAR,
-    p_id_sucursal      INTEGER
-) RETURNS BIGINT
+CALL sp_registrar_deposito('4001000001', 250000, '52318076', 1);
 ```
 
-Reglas de negocio que valida, además de los `CHECK`/`FK` declarativos:
-
-1. El tipo existe y las cuentas corresponden al tipo (depósito solo destino; retiro solo origen; transferencia ambas y distintas).
-2. El cajero existe, es cajero y pertenece a la sucursal que procesa el hecho.
-3. Las cuentas están `ACTIVA`; una cuenta `INACTIVA`, `BLOQUEADA` o `CANCELADA` no opera.
-4. El cajero no puede operar una cuenta de su propia titularidad.
-5. El saldo origen alcanza para `monto + impuesto`.
-6. El monto se normaliza a dos decimales antes de calcular el impuesto y comparar con el saldo.
-
-Detalles de implementación que importan:
-
-* **Atomicidad:** las cuatro escrituras (transacción, impuesto, débito y crédito) ocurren dentro de una sola función. Si cualquiera falla, PostgreSQL revierte las anteriores; no queda un débito sin crédito.
-* **Concurrencia:** las cuentas se bloquean con `SELECT … FOR UPDATE` en orden de número de cuenta. Dos transferencias cruzadas simultáneas (`A→B` y `B→A`) no se bloquean mutuamente.
-* **Seguridad:** es `SECURITY DEFINER` con `search_path` fijo. El rol de la aplicación puede ejecutarla sin tener `INSERT`/`UPDATE` directo sobre las tablas. Los privilegios se detallan en `04_punto3_seguridad.md`.
-* **Impuesto:** se calcula con la tasa del catálogo (`0,004` para retiro y transferencia) y se guarda la tasa aplicada en `impuesto_transaccion`, para que un cambio futuro de tasa no altere la historia.
-
-### 1.2 `fn_historial_cuenta` (SQL)
-
-Devuelve, para una cuenta y un rango opcional de fechas:
-
-`id_transaccion`, `fecha_hora`, `tipo_transaccion`, `descripcion`, `monto`, `impuesto`, `cargo`, `abono`, `saldo_movimiento`, `saldo_acumulado`.
-
-La regla de signos es la misma con la que se calculó el saldo de `cuenta`:
-
-* si la cuenta es **origen**, `cargo = monto + impuesto`;
-* si es **destino**, `abono = monto`;
-* `saldo_movimiento = abono − cargo`;
-* `saldo_acumulado` es la suma acumulada de los movimientos listados (si se filtra desde una fecha, es el acumulado del período, no el saldo histórico desde la apertura).
-
-Comprobación hecha sobre la cuenta `4001000001`:
+El procedimiento comprueba que la cuenta exista y esté `ACTIVA`, y que el cajero exista en la sucursal indicada. Si algo falla, lanza un mensaje claro:
 
 ```text
-saldo_actual = 4.488.000,00
-saldo_acumulado del último movimiento = 4.488.000,00
+ERROR:  La cuenta destino 9999999999 no existe.
+ERROR:  El cajero 52318076 no existe o no pertenece a la sucursal 2.
 ```
 
-La comprobación se repitió para las 14 cuentas del seed: en todas, el último `saldo_acumulado` coincide exactamente con `cuenta.saldo` (incluida la cuenta inactiva `4001000013`). Eso confirma que la regla de signos y el impuesto del historial son los mismos con los que se calculó el saldo.
+Luego inserta la transacción y actualiza el saldo. El trigger de validación sigue actuando como red de seguridad para cualquier otra vía de inserción.
 
-Es `SECURITY DEFINER` para que la aplicación consulte el historial sin `SELECT` directo sobre `transaccion` e `impuesto_transaccion`.
-
-### 1.3 `fn_impuesto_transaccion` (SQL)
+### 1.2 `sp_registrar_retiro`
 
 ```sql
-SELECT fn_impuesto_transaccion('TRANSFERENCIA', 250000);
--- 1000.00
+CALL sp_registrar_retiro('4001000001', 100000, '52318076', 1);
 ```
 
-Se usa dentro de `fn_registrar_transaccion` y se puede probar por separado. Es `STABLE` (no `IMMUTABLE`) porque lee la tasa vigente de `tipo_transaccion`.
+Además de las validaciones anteriores, bloquea la cuenta con `SELECT … FOR UPDATE` para que dos retiros simultáneos no lean el mismo saldo. Calcula el impuesto con la tasa del catálogo (`0.004` para `RETIRO`) y verifica los fondos antes de escribir:
+
+```text
+ERROR:  Saldo insuficiente en la cuenta 4001000004: disponible 2490000.00, requerido 1003999999.99.
+```
+
+El orden es: insertar la transacción, insertar su impuesto y restar el saldo. Si cualquiera de los tres pasos falla, PostgreSQL revierte la llamada completa.
 
 ---
 
@@ -97,48 +65,22 @@ Se usa dentro de `fn_registrar_transaccion` y se puede probar por separado. Es `
 
 | Trigger | Tabla / evento | Tipo | Regla | Por qué no alcanza una restricción declarativa |
 |---|---|---|---|---|
-| `trg_validar_transaccion` | `transaccion`, `BEFORE INSERT` | Validación | Sucursal del cajero = sucursal del hecho; cuenta no cancelada; cajero no titular; fecha no futura | Un `CHECK` solo ve columnas de la misma fila; estas reglas requieren leer `cajero`, `empleado` y `cuenta`. `now()` tampoco es inmutable, así que no es seguro ponerlo en un `CHECK` |
-| `trg_auditar_cuenta` | `cuenta`, `AFTER INSERT/UPDATE/DELETE` | Auditoría | Registra usuario, fecha, operación, saldo y estado anterior/nuevo | La trazabilidad no es una regla de integridad: es un hecho histórico que debe quedar escrito en otra tabla |
-| `trg_transaccion_inmutable` | `transaccion`, `BEFORE UPDATE/DELETE` | Validación | Bloquea modificar o borrar una transacción | Una `FK RESTRICT` impide borrar una cuenta referenciada, pero no impide editar o borrar la transacción misma |
-| `trg_impuesto_inmutable` | `impuesto_transaccion`, `BEFORE UPDATE/DELETE` | Validación | Bloquea modificar o borrar el impuesto de una transacción | El impuesto es parte del hecho histórico; debe corregirse con un reverso, no editando la fila |
+| `trg_validar_transaccion` | `transaccion`, `BEFORE INSERT` | Validación | Sucursal del cajero = sucursal del hecho; cuenta no cancelada; cajero no titular; fecha no futura | Un `CHECK` solo ve columnas de la misma fila; estas reglas requieren leer `cajero`, `empleado` y `cuenta`. `now()` tampoco es inmutable |
+| `trg_auditar_cuenta` | `cuenta`, `AFTER INSERT/UPDATE/DELETE` | Auditoría | Registra usuario, fecha, operación, saldo y estado anterior/nuevo | La trazabilidad es un hecho histórico que debe quedar escrito en otra tabla |
+| `trg_transaccion_inmutable` | `transaccion`, `BEFORE UPDATE/DELETE` | Validación | Bloquea modificar o borrar una transacción | Una `FK RESTRICT` impide borrar una cuenta referenciada, pero no editar o borrar la transacción misma |
+| `trg_impuesto_inmutable` | `impuesto_transaccion`, `BEFORE UPDATE/DELETE` | Validación | Bloquea modificar o borrar el impuesto de una transacción | El impuesto es parte del hecho histórico; se corrige con un reverso, no editando la fila |
 
-### 2.1 Validación cruzada
+**¿Por fila o por sentencia?** Los cuatro son `FOR EACH ROW` porque necesitan `OLD`/`NEW` de cada fila: la validación compara columnas de la fila insertada, la auditoría guarda el saldo anterior y el nuevo de esa cuenta, y la inmutabilidad debe rechazar cualquier fila tocada, no solo la sentencia. Un trigger `FOR EACH STATEMENT` no tendría acceso a `OLD`/`NEW`.
 
-Casos que el trigger rechaza (probados):
+**¿Hay que aplazarlo?** No. Los cuatro deben actuar en el momento: la validación antes de insertar, la auditoría después de cada cambio y la inmutabilidad antes de modificar. Aplazar la validación (`DEFERRABLE`) permitiría que una transacción viera temporalmente datos inconsistentes; aquí no se necesita porque ninguna regla depende de filas que se inserten después en la misma sentencia. Tampoco se usan `CONSTRAINT TRIGGER`.
 
-```text
-El cajero 1065778306 pertenece a la sucursal 2, no a la 1.
-El cajero 52318076 no puede operar una cuenta de su propia titularidad.
-```
-
-Además bloquea fechas futuras y movimientos sobre cuentas `CANCELADA`. Es la red de seguridad para cualquier vía de inserción (script, mantenimiento, futura API), no solo para la función.
-
-### 2.2 Auditoría
-
-`auditoria_cuenta` guarda:
-
-* `fecha_hora`, `usuario_bd` (`session_user`), `operacion`;
-* `numero_cuenta`, `saldo_anterior`, `saldo_nuevo`, `estado_anterior`, `estado_nuevo`.
-
-Solo se escribe si cambió el saldo o el estado, para no llenar la tabla con `UPDATE` irrelevantes. La tabla no recibe `INSERT/UPDATE/DELETE` de ningún rol de aplicación (ver punto 3). Esto permite responder “quién movió este saldo y cuándo”, que ninguna restricción declarativa puede responder.
-
-### 2.3 Historial inalterable
-
-Si se intenta:
+**Prueba de inmutabilidad:**
 
 ```sql
 UPDATE transaccion SET monto = 1 WHERE id_transaccion = 1;
-DELETE FROM transaccion WHERE id_transaccion = 1;
+-- ERROR: El historial es inalterable: no se permite UPDATE sobre transaccion.
+--        Use una transacción de reverso.
 ```
-
-la base responde:
-
-```text
-El historial es inalterable: no se permite UPDATE sobre transaccion.
-Use una transacción de reverso.
-```
-
-La corrección correcta es insertar una operación de reverso (otro hecho), no editar la historia.
 
 ---
 
@@ -146,103 +88,85 @@ La corrección correcta es insertar una operación de reverso (otro hecho), no e
 
 ### 3.1 La secuencia de negocio
 
-Una transferencia no es “restar en una cuenta y sumar en otra” por separado. Exige, como mínimo:
+El guion `docs/demos/punto2_operacion_transaccional.sql` ejecuta dos operaciones dentro de una misma transacción:
 
-1. validar cuentas, cajero, estado y saldo;
-2. insertar la transacción (hecho);
-3. insertar el impuesto aplicado;
-4. debitar la cuenta origen por `monto + impuesto`;
-5. acreditar la cuenta destino por `monto`.
+1. un depósito válido de 250.000 en la cuenta `4001000001`;
+2. un depósito válido de 300.000 en la cuenta `4001000004` y, enseguida, un retiro imposible de 999.999.999,99 desde esa misma cuenta.
 
-Si cualquiera de los pasos falla, los anteriores no deben quedar aplicados.
+El retiro falla por saldo insuficiente. El `DO` captura el error para poder mostrar el estado intermedio; al final, un `ROLLBACK` descarta todo.
 
-### 3.2 Guion de la demostración
-
-`docs/demos/punto2_operacion_transaccional.sql` hace lo siguiente dentro de una transacción que termina en `ROLLBACK` (no deja cambios):
-
-* **Caso A:** transferencia válida de 250.000 desde `4001000001` a `4001000003`.
-* **Caso B:** transferencia válida de 300.000 desde `4001000004` a `4001000008` y, enseguida, un retiro imposible de 999.999.999,99 desde `4001000008`. El retiro falla por saldo insuficiente; el `DO` captura el error y continúa para poder mostrar el estado intermedio.
-* **ROLLBACK:** se descarta toda la transacción, incluida la transferencia válida del caso B.
-
-### 3.3 Evidencia (salida real)
+### 3.2 Evidencia (salida real)
 
 Saldos antes:
 
 ```text
-4001000001   4.488.000,00
-4001000003   5.793.200,00
-4001000004   2.190.000,00
-4001000008   6.994.000,00
+ numero_cuenta |   saldo    | estado
+---------------+------------+--------
+ 4001000001    | 4488000.00 | ACTIVA
+ 4001000003    | 5793200.00 | ACTIVA
+ 4001000004    | 2190000.00 | ACTIVA
+ 4001000008    | 6994000.00 | ACTIVA
 ```
 
-Caso A (transferencia de 250.000, impuesto 1.000):
+Caso A, depósito válido:
 
 ```text
-id_transaccion = 44
-4001000001   4.237.000,00   (debita 251.000)
-4001000003   6.043.200,00   (acredita 250.000)
-impuesto_transaccion: tasa 0,00400, valor 1.000,00
+CALL
+ numero_cuenta |   saldo
+---------------+------------
+ 4001000001    | 4738000.00
+ 4001000003    | 5793200.00
 ```
 
-Caso B, después de la primera transferencia y antes del fallo:
+Caso B, el retiro se rechaza y el depósito queda aplicado dentro de la transacción:
 
 ```text
-4001000004   1.888.800,00
-4001000008   7.294.000,00
+NOTICE:  Segunda operación rechazada: Saldo insuficiente en la cuenta
+4001000004: disponible 2490000.00, requerido 1003999999.99.
+
+ numero_cuenta |   saldo
+---------------+------------
+ 4001000004    | 2490000.00
+ 4001000008    | 6994000.00
 ```
 
-La segunda operación se rechaza:
+La auditoría registra los dos cambios de saldo de esta transacción:
 
 ```text
-Saldo insuficiente en la cuenta 4001000008:
-disponible 7.294.000,00, requerido 1.003.999.999,99
+ operacion | numero_cuenta | saldo_anterior | saldo_nuevo
+-----------+---------------+----------------+-------------
+ UPDATE    | 4001000004    |     2190000.00 |  2490000.00
+ UPDATE    | 4001000001    |     4488000.00 |  4738000.00
 ```
 
-Auditoría de los cuatro cambios de saldo de la transacción:
+Después del `ROLLBACK`, los saldos vuelven exactamente a los valores iniciales:
 
 ```text
-UPDATE  4001000008  6.994.000,00 → 7.294.000,00
-UPDATE  4001000004  2.190.000,00 → 1.888.800,00
-UPDATE  4001000003  5.793.200,00 → 6.043.200,00
-UPDATE  4001000001  4.488.000,00 → 4.237.000,00
+ numero_cuenta |   saldo    | estado
+---------------+------------+--------
+ 4001000001    | 4488000.00 | ACTIVA
+ 4001000003    | 5793200.00 | ACTIVA
+ 4001000004    | 2190000.00 | ACTIVA
+ 4001000008    | 6994000.00 | ACTIVA
 ```
 
-Después del `ROLLBACK`, los cuatro saldos vuelven exactamente a los valores iniciales. El caso A también se revierte porque el script cierra todo con `ROLLBACK`; en producción, una secuencia exitosa terminaría con `COMMIT` y esos cambios quedarían confirmados. El script elige `ROLLBACK` para poder ejecutarse sobre la base de la entrega sin dejar datos alterados.
+### 3.3 Qué pasaría sin la transacción
 
-### 3.4 ¿Qué pasaría sin la transacción?
-
-Si la aplicación hiciera las llamadas sueltas, cada una se confirmaría por separado (autocommit). La primera transferencia del caso B quedaría aplicada y la segunda fallaría: el banco tendría una salida de 301.200 de la cuenta `4001000004` y una entrada de 300.000 en `4001000008`, pero la secuencia de negocio quedaría incompleta y el usuario vería un error sin que se revierta lo anterior. Con `BEGIN … ROLLBACK`, el estado intermedio existe solo dentro de la transacción y nunca llega a ser visible/confirmado.
-
-La función `fn_registrar_transaccion` ya es atómica por sí sola (una sentencia = una transacción implícita). El `BEGIN/COMMIT` explícito se vuelve imprescindible cuando la secuencia de negocio encadena **varias** operaciones, como el caso B.
+Sin `BEGIN`/`ROLLBACK`, cada `CALL` se confirmaría por separado (*autocommit*): el depósito del caso B quedaría aplicado aunque el retiro falle, y el banco quedaría con un ingreso sin la operación completa. La transacción explícita es imprescindible cuando la secuencia encadena varias operaciones; cada procedimiento ya es atómico por sí solo, pero no puede revertir lo que hizo el procedimiento anterior.
 
 ---
 
-## 4. Pruebas de rechazo
+## 4. Cómo verificarlo
 
-```sql
--- Saldo insuficiente
-SELECT fn_registrar_transaccion('RETIRO', 999999999.99, '4001000002', NULL, '52318076', 1);
+```bash
+# Reconstruir la base (001…012 + seed)
+./scripts/reconstruir_bd.sh banco_sierra_nevada
 
--- Cajero de otra sucursal (trigger)
-INSERT INTO transaccion (tipo_transaccion, monto, cuenta_destino, cedula_cajero, id_sucursal)
-VALUES ('DEPOSITO', 1000, '4001000001', '1065778306', 1);
+# Ver los procedimientos y las funciones que quedan
+psql -d banco_sierra_nevada -c "\df sp_*"
+psql -d banco_sierra_nevada -c "\df fn_*"
 
--- Cajero operando su propia cuenta (trigger)
-INSERT INTO transaccion (tipo_transaccion, monto, cuenta_destino, cedula_cajero, id_sucursal)
-VALUES ('DEPOSITO', 1000, '4001000014', '52318076', 1);
-
--- Historial inalterable
-UPDATE transaccion SET monto = 1 WHERE id_transaccion = 1;
-DELETE FROM transaccion WHERE id_transaccion = 1;
+# Demostración transaccional (no deja cambios)
+psql -v ON_ERROR_STOP=1 -d banco_sierra_nevada \
+     -f docs/demos/punto2_operacion_transaccional.sql
 ```
-
-Todas deben fallar con un mensaje de negocio; ninguna deja filas nuevas ni saldos modificados.
-
----
-
-## 5. Decisiones y límites
-
-* **El saldo se actualiza en la función, no en un trigger.** Así la regla de negocio (validar, calcular impuesto, mover) está en un solo lugar y el trigger se reserva para validaciones cruzadas que protegen cualquier vía de inserción. El seed inserta las transacciones directamente y por eso conserva su paso final de recálculo; si usara la función, ese paso no haría falta.
-* **La inmutabilidad es a nivel de fila.** Un administrador con privilegios de owner todavía podría deshabilitar triggers; la protección real contra el rol de aplicación es que no tiene `UPDATE/DELETE` ni acceso a las tablas.
-* **El trigger de validación permite cuentas `INACTIVA` en inserciones históricas** (el seed tiene movimientos de 2022–2023 en la cuenta `4001000013`, hoy inactiva). La función sí exige `ACTIVA` para operaciones nuevas. La distinción es deliberada: el estado actual no debe reescribir la historia.
-* **No se modela la sucursal histórica del cajero.** El trigger compara contra la asignación actual, que es la información disponible en el esquema. Si el cajero se traslada, las transacciones viejas conservan `id_sucursal` como hecho y no se revalidan.

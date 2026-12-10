@@ -204,7 +204,7 @@ Los índices de la bitácora (`ix_auditoria_cuenta_fecha`, `ix_auditoria_cuenta_
 
 ## Datos personales (PII) y medidas de protección
 
-Estas columnas contienen datos personales o información financiera sensible. La medida principal es que **ningún rol de aplicación accede a las tablas base**: la aplicación pasa por funciones y vistas; el análisis solo ve las vistas enmascaradas/agregadas.
+Estas columnas contienen datos personales o información financiera sensible. La medida principal es que **ningún rol de aplicación accede a las tablas base**: la aplicación pasa por procedimientos y vistas; el análisis solo ve las vistas enmascaradas/agregadas.
 
 | Columna | Categoría | Medida que la protege |
 |---|---|---|

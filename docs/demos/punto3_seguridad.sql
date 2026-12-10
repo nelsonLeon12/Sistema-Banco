@@ -34,18 +34,16 @@ RESET ROLE;
 
 \echo ''
 \echo '=============================================================='
-\echo ' ROL DE APLICACIÓN: vista operativa y funciones; sin DML'
+\echo ' ROL DE APLICACIÓN: vista operativa y procedimientos; sin DML'
 \echo '=============================================================='
 SET ROLE rol_app_banco;
 
 SELECT count(*) AS cuentas_operativas
 FROM v_cuenta_operativa;
 
-\echo '-- La función de negocio sí puede escribir (rollback para no dejar cambios)'
+\echo '-- El procedimiento de negocio sí puede escribir (rollback para no dejar cambios)'
 BEGIN;
-SELECT fn_registrar_transaccion(
-           'DEPOSITO', 10000, NULL, '4001000001', '52318076', 1
-       ) AS id_transaccion;
+CALL sp_registrar_deposito('4001000001', 10000, '52318076', 1);
 ROLLBACK;
 
 \echo '-- Debe fallar: UPDATE directo sobre la tabla'

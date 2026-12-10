@@ -192,19 +192,20 @@ El diccionario completo, tabla por tabla y columna por columna (tipo, nulabilida
 | Un cliente tiene un único registro | PK `cedula` |
 | No se borra lo que respalda el historial | `ON DELETE RESTRICT` |
 
-**Por trigger y función** (lo que una restricción declarativa no puede expresar): ver sección 7.
+**Por trigger y procedimiento** (lo que una restricción declarativa no puede expresar): ver sección 7.
 
 ## 7. Funcionalidad avanzada
 
-Implementada en `database/migrations/007_funciones_negocio.sql` y `008_triggers_auditoria.sql`. Documentación detallada y evidencia en **[`03_punto2_funcionalidad_avanzada.md`](03_punto2_funcionalidad_avanzada.md)** y demostración ejecutable en `docs/demos/punto2_operacion_transaccional.sql`.
+Implementada en `database/migrations/007_procedimientos_negocio.sql` y `008_triggers_auditoria.sql`. Documentación detallada y evidencia en **[`03_punto2_funcionalidad_avanzada.md`](03_punto2_funcionalidad_avanzada.md)** y demostración ejecutable en `docs/demos/punto2_operacion_transaccional.sql`.
 
-### 7.1 Funciones
+### 7.1 Procedimientos
 
-| Función | Lenguaje | Qué encapsula | Por qué una función |
-|---|---|---|---|
-| `fn_registrar_transaccion` | **PL/pgSQL**, `SECURITY DEFINER` | Valida, inserta la transacción, calcula e inserta el impuesto, y mueve los dos saldos | Es la operación central del banco: debe ser atómica y no depender de que la aplicación recuerde cuatro pasos. Bloquea las cuentas en orden estable para evitar interbloqueos. |
-| `fn_historial_cuenta` | SQL, `STABLE`, `SECURITY DEFINER` | Estado de cuenta con cargo, abono y saldo acumulado | Centraliza la regla del 4x1000 en el historial. Se verificó que el último saldo acumulado coincide con `cuenta.saldo` en las 14 cuentas. |
-| `fn_impuesto_transaccion` | SQL, `STABLE` | Tasa vigente del catálogo y redondeo | Única fuente de verdad del impuesto. |
+| Procedimiento | Qué encapsula | Por qué un procedimiento |
+|---|---|---|
+| `sp_registrar_deposito` | Valida cuenta y cajero, inserta el depósito y suma el saldo | Se ejecuta con `CALL` y evita que la aplicación tenga `INSERT`/`UPDATE` directo sobre las tablas |
+| `sp_registrar_retiro` | Valida cuenta, cajero y saldo, inserta el retiro, cobra el 4x1000 y resta el saldo | Bloquea la cuenta con `FOR UPDATE` para que dos retiros simultáneos no lean el mismo saldo |
+
+Ambos son **PL/pgSQL**, `SECURITY DEFINER` y fijan `search_path = public, pg_temp`. Todos los parámetros llevan prefijo `p_`, así que ninguno se llama como una columna. Los mensajes de error son de negocio (`La cuenta destino … no existe.`, `Saldo insuficiente …`).
 
 ### 7.2 Triggers
 
@@ -215,15 +216,17 @@ Implementada en `database/migrations/007_funciones_negocio.sql` y `008_triggers_
 | `trg_transaccion_inmutable` | `BEFORE UPDATE/DELETE` en `transaccion` | Bloquea editar o borrar una transacción | Una FK `RESTRICT` impide borrar la cuenta, pero no editar o borrar la transacción misma. |
 | `trg_impuesto_inmutable` | `BEFORE UPDATE/DELETE` en `impuesto_transaccion` | Bloquea editar o borrar el impuesto | El impuesto es parte del hecho histórico. |
 
-La validación por trigger protege **cualquier** vía de inserción (script, mantenimiento, futura API), no solo la función. Una distinción deliberada: el trigger admite cuentas `INACTIVA` en inserciones históricas, mientras que la función exige `ACTIVA` para operaciones nuevas, porque el estado actual no debe reescribir la historia.
+La validación por trigger protege **cualquier** vía de inserción (script, mantenimiento, futura API), no solo los procedimientos. Una distinción deliberada: el trigger admite cuentas `INACTIVA` en inserciones históricas, mientras que los procedimientos exigen `ACTIVA` para operaciones nuevas, porque el estado actual no debe reescribir la historia.
+
+Los cuatro triggers son `FOR EACH ROW` (necesitan `OLD`/`NEW` de cada fila) y no se aplazan: la validación debe ocurrir antes del `INSERT`, la auditoría después del cambio y la inmutabilidad antes del `UPDATE`/`DELETE`. No se usan `CONSTRAINT TRIGGER`.
 
 ### 7.3 Operación transaccional
 
-**La secuencia todo-o-nada.** Una transferencia exige: validar cuentas, cajero, estado y saldo; insertar la transacción; insertar el impuesto; debitar el origen por `monto + impuesto`; y acreditar el destino por `monto`.
+**La secuencia todo-o-nada.** Un depósito exige validar cuenta y cajero, insertar la transacción y sumar el saldo. Un retiro exige además calcular el 4x1000, verificar los fondos, insertar la transacción y el impuesto, y restar `monto + impuesto`.
 
-**Demostración** (`docs/demos/punto2_operacion_transaccional.sql`): dentro de una transacción, una transferencia válida de 300.000 de `4001000004` a `4001000008` seguida de un retiro imposible desde `4001000008`. El retiro falla por saldo insuficiente y el `ROLLBACK` devuelve los cuatro saldos exactamente a su valor inicial, incluida la transferencia que sí era válida. La evidencia con salidas reales está en el documento del punto 2.
+**Demostración** (`docs/demos/punto2_operacion_transaccional.sql`): dentro de una transacción, un depósito válido de 250.000 en `4001000001`; después, un depósito válido de 300.000 en `4001000004` seguido de un retiro imposible desde esa cuenta. El retiro falla por saldo insuficiente y el `ROLLBACK` devuelve los cuatro saldos exactamente a su valor inicial, incluido el depósito que sí era válido. La evidencia con salidas reales está en el documento del punto 2.
 
-**Qué pasaría sin la transacción.** Cada llamada se confirmaría por separado (*autocommit*): la primera transferencia quedaría aplicada y la segunda fallaría, dejando una salida de dinero de la cuenta `4001000004` sin que la secuencia de negocio se completara ni se revirtiera lo anterior. `fn_registrar_transaccion` ya es atómica por sí sola, pero el `BEGIN … COMMIT` explícito es imprescindible cuando la secuencia encadena **varias** operaciones.
+**Qué pasaría sin la transacción.** Cada `CALL` se confirmaría por separado (*autocommit*): el depósito del caso B quedaría aplicado y el retiro fallaría, dejando un ingreso sin que la secuencia se completara ni se revirtiera lo anterior. Cada procedimiento ya es atómico por sí solo, pero el `BEGIN … ROLLBACK` explícito es imprescindible cuando la secuencia encadena **varias** operaciones.
 
 ## 8. Seguridad y datos personales
 
@@ -233,11 +236,11 @@ Implementada en `database/migrations/009_seguridad_roles_vistas.sql`. Detalle y 
 
 | Rol | Para quién | Puede | No puede |
 |---|---|---|---|
-| `rol_app_banco` | Aplicación (cajeros o backend) | Ejecutar `fn_registrar_transaccion` y `fn_historial_cuenta`; leer `v_cuenta_operativa`, `sucursal` y `tipo_transaccion` | `INSERT`, `UPDATE` o `DELETE` en cualquier tabla; leer `persona`, `cuenta`, `transaccion` o `auditoria_cuenta` |
-| `rol_analisis` | Análisis y consulta | Leer `v_analisis_transacciones` y `v_analisis_recaudo_sucursal` | Todo lo demás: tablas base, funciones de negocio, escritura |
+| `rol_app_banco` | Aplicación (cajeros o backend) | Ejecutar `sp_registrar_deposito` y `sp_registrar_retiro`; leer `v_cuenta_operativa`, `sucursal` y `tipo_transaccion` | `INSERT`, `UPDATE` o `DELETE` en cualquier tabla; leer `persona`, `cuenta`, `transaccion` o `auditoria_cuenta` |
+| `rol_analisis` | Análisis y consulta | Leer `v_analisis_transacciones` y `v_analisis_recaudo_sucursal` | Todo lo demás: tablas base, procedimientos de negocio, escritura |
 | `respaldo` *(propuesta, ver `05_plan_respaldos.md`)* | Respaldos | Lectura (`pg_read_all_data`) | Escribir o modificar |
 
-Los dos roles de la aplicación son de grupo (`NOLOGIN`); los usuarios de login se crean aparte y sin contraseñas en el repositorio. Los privilegios parten de `REVOKE ALL`, y las funciones de negocio se revocan a `PUBLIC` (PostgreSQL concede `EXECUTE` a `PUBLIC` por defecto). Las funciones `SECURITY DEFINER` fijan `search_path`.
+Los dos roles de la aplicación son de grupo (`NOLOGIN`); los usuarios de login se crean aparte y sin contraseñas en el repositorio. Los privilegios parten de `REVOKE ALL`, y los procedimientos de negocio se revocan a `PUBLIC` (PostgreSQL concede `EXECUTE` a `PUBLIC` por defecto). Los procedimientos `SECURITY DEFINER` fijan `search_path`.
 
 **Vistas de acceso restringido**
 
@@ -310,7 +313,7 @@ El plan completo está en **[`05_plan_respaldos.md`](05_plan_respaldos.md)**. En
 | Objetivos | RPO 24 h (minutos con WAL), RTO 1 h |
 | Evidencia | `scripts/probar_restauracion.sh` restaura sobre una base vacía y compara origen y restaurada en 25 métricas; informe en `docs/evidencia/` |
 
-La prueba verifica, entre otras cosas, que se recuperan las **6 funciones, 4 triggers, 6 vistas, 30 índices, los privilegios de los roles y la bitácora de auditoría**, no solo las tablas.
+La prueba verifica, entre otras cosas, que se recuperan las **5 rutinas (3 funciones de trigger y 2 procedimientos), 4 triggers, 6 vistas, 30 índices, los privilegios de los roles y la bitácora de auditoría**, no solo las tablas.
 
 ## 11. Decisiones y compromisos
 
@@ -324,7 +327,7 @@ Cada decisión indica qué se ganó y qué se cedió.
 | Un **subtipo por tabla** con FK compuesta | Una tabla única de empleados con columnas nulas | La base impide que una persona sea de dos tipos y cada tipo guarda solo lo suyo | Más tablas y uniones; `servicios_generales` no tiene atributos propios |
 | **Salario derivado** de `salario_minimo` + bono | Guardar el salario en cada empleado | Evita duplicar el salario mínimo; el reajuste anual es un solo INSERT | El valor se calcula en una vista, no está en la fila |
 | **Cuenta ligada a (cliente, sucursal)** | Cuenta solo ligada al cliente | Garantiza que se abra donde el cliente está registrado | Exige registrar al cliente en la sede antes de abrir la cuenta |
-| **Saldo almacenado** en `cuenta` | Calcularlo siempre desde los movimientos | Rendimiento y poder imponer saldo ≥ 0 | Redundancia; la función de registro y el trigger de auditoría lo mantienen y vigilan |
+| **Saldo almacenado** en `cuenta` | Calcularlo siempre desde los movimientos | Rendimiento y poder imponer saldo ≥ 0 | Redundancia; el procedimiento de registro y el trigger de auditoría lo mantienen y vigilan |
 | **`id_sucursal` en la transacción** | Deducirla del cajero | Un traslado no debe reescribir el historial; el planteamiento la exige | Posible inconsistencia, que el trigger de validación controla en el momento de insertar |
 | **Impuesto en tabla aparte**, con la tasa aplicada | Columna dentro de `transaccion` | El planteamiento exige registro separado ligado a la transacción; la tasa puede cambiar | Una tabla más y un valor derivado almacenado |
 | **Impuesto simplificado** (0,4 % sobre retiros y transferencias) | Modelar las exenciones del GMF y las comisiones | El alcance reducido a dos integrantes | No refleja todas las reglas tributarias reales |
@@ -338,9 +341,9 @@ Cada decisión indica qué se ganó y qué se cedió.
 
 | Decisión | Alternativa descartada | Por qué | Compromiso |
 |---|---|---|---|
-| **El saldo se mueve en la función**, no en un trigger | Trigger que actualice el saldo | La regla (validar, calcular impuesto, mover) queda en un solo lugar; el trigger se reserva para validaciones que protegen cualquier vía | Quien inserte directo en `transaccion` no mueve saldos (por eso el seed recalcula al final) |
+| **El saldo se mueve en el procedimiento**, no en un trigger | Trigger que actualice el saldo | La regla (validar, calcular impuesto, mover) queda en un solo lugar; el trigger se reserva para validaciones que protegen cualquier vía | Quien inserte directo en `transaccion` no mueve saldos (por eso el seed recalcula al final) |
 | **Inmutabilidad por trigger**, no solo por permisos | Solo quitar `UPDATE/DELETE` a los roles | Protege también a quien tenga privilegios amplios | Es a nivel de fila: un propietario podría deshabilitar los triggers; la defensa real contra la aplicación es que no tiene acceso a las tablas |
-| **Funciones `SECURITY DEFINER`** con `search_path` fijo | Dar `INSERT/UPDATE` directo al rol de la aplicación | La aplicación opera solo mediante funciones acotadas y auditadas | Hay que cuidar `search_path` y los `REVOKE` a `PUBLIC` |
+| **Procedimientos `SECURITY DEFINER`** con `search_path` fijo | Dar `INSERT/UPDATE` directo al rol de la aplicación | La aplicación opera solo mediante procedimientos acotados y auditados | Hay que cuidar `search_path` y los `REVOKE` a `PUBLIC` |
 | **Roles de grupo** `NOLOGIN` | Usuarios con contraseña en un script | Sin credenciales en el repositorio | Los usuarios de login se crean aparte, a mano |
 | **Vistas enmascaradas** para análisis | Dar acceso a las tablas con columnas ocultas | Mínimo privilegio y minimización de datos personales | Se ven los últimos dígitos de cuenta y cédula del cajero (riesgo residual) |
 | **Sin RLS** | Política por fila por sucursal | Alcance del proyecto | La autorización por usuario final queda en la aplicación |
@@ -369,7 +372,7 @@ Un lector técnico que no cursó la materia puede reconstruir el sistema solo co
 ### 12.2 Estructura del repositorio
 
 ```
-database/migrations/   001…012: esquema, funciones, triggers, seguridad, vista, índices (en orden)
+database/migrations/   001…012: esquema, procedimientos, triggers, seguridad, vista, índices (en orden)
 database/seeds/        datos ficticios de prueba
 database/consultas/    banco_consultas.sql y consultas_simples.sql (no son migraciones)
 database/pruebas/      carga de volumen y medición de índices (solo en base de prueba)
@@ -403,7 +406,7 @@ ALTER ROLE analista_banco SET default_transaction_read_only = on;
 
 | Comprobación | Valor |
 |---|---|
-| Tablas / vistas / funciones / triggers | 16 / 6 / 6 / 4 |
+| Tablas / vistas / rutinas / triggers | 16 / 6 / 5 (3 funciones de trigger + 2 procedimientos) / 4 |
 | Restricciones / índices en el esquema `public` | 68 / 30 |
 | `persona` / `cliente` / `empleado` | 21 / 13 / 9 |
 | `cuenta` / `transaccion` / `impuesto_transaccion` | 14 / 43 / 21 |
@@ -448,7 +451,7 @@ psql -d banco_sierra_nevada -f database/consultas/banco_consultas.sql
 | Revisión del repositorio integrado | Comparar el repositorio con el diseño entregado | Detectó que `005_vistas_base.sql` contenía consultas y que faltaban dos `CHECK`; se corrigió y se reconstruyó la base para comprobarlo |
 | Git y DBeaver | Orientación sobre comandos y configuración | Se ejecutaron los comandos y se comprobó el resultado |
 | Auditoría de normalización, banco de consultas e índices (Sebastian Florez) | Formalizar  la auditoría realizada, proponer las consultas y los índices, y generar la carga de volumen y los scripts de medición | Se recalcularon a mano y con un programa aparte los resultados de las 11 consultas (Q4 y Q6 coinciden fila por fila); los planes `EXPLAIN ANALYZE` se ejecutaron y se leyeron; una suposición propia sobre un índice fue desmentida por la medición y se corrigió |
-| ⚠ **PENDIENTE (Nelson Leon):** funciones, triggers, roles, vistas de análisis y sus demostraciones | | |
+| ⚠ **PENDIENTE (Nelson Leon):** procedimientos, triggers, roles, vistas de análisis y sus demostraciones | | |
 
 **Datos personales.** No se pegó ningún dato personal real en herramientas externas: todos los datos del proyecto son ficticios.
 
@@ -459,7 +462,7 @@ psql -d banco_sierra_nevada -f database/consultas/banco_consultas.sql
 | Requisito de la Entrega 3 | Dónde está | Estado |
 |---|---|---|
 | Todo lo anterior, corregido | Secciones 1 a 6, migración 010 y documentos `01` y `07` | Listo (las observaciones de la Entrega 2 se incorporaron; el profesor no emitió otras) |
-| Dos funciones (una en PL/pgSQL) | Sección 7.1 · migración 007 | Listo (3 funciones) |
+| Dos procedimientos (PL/pgSQL) | Sección 7.1 · migración 007 | Listo (2 procedimientos) |
 | Dos triggers justificados | Sección 7.2 · migración 008 | Listo (4 triggers, con auditoría y validación) |
 | Operación transaccional demostrada | Sección 7.3 · `docs/demos/` | Listo |
 | Dos roles con privilegios mínimos + vista restringida | Sección 8.1 · migración 009 | Listo |

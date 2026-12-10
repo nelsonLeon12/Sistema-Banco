@@ -27,7 +27,7 @@ El script elimina y crea la base, ejecuta `database/migrations/001…012` en ord
 ## Estructura
 
 ```
-database/migrations/   esquema, funciones, triggers, seguridad, vista e índices (001…012)
+database/migrations/   esquema, procedimientos, triggers, seguridad, vista e índices (001…012)
 database/seeds/        datos ficticios de prueba
 database/consultas/    banco de consultas de negocio
 database/pruebas/      carga de volumen para medir índices (solo en base de prueba)
@@ -42,7 +42,7 @@ scripts/               reconstruir · respaldar · restaurar · probar restaurac
 | `docs/06_documentacion_final.md` | **Documento integrador**: empiece por aquí |
 | `docs/01_correcciones_entrega1.md` | Correcciones del diseño inicial y cambio de alcance |
 | `docs/02_diccionario_datos.md` | Diccionario de datos, índices y datos personales |
-| `docs/03_punto2_funcionalidad_avanzada.md` | Funciones, triggers y operación transaccional |
+| `docs/03_punto2_funcionalidad_avanzada.md` | Procedimientos, triggers y operación transaccional |
 | `docs/04_punto3_seguridad.md` | Roles, privilegios mínimos y vistas restringidas |
 | `docs/05_plan_respaldos.md` | Plan de respaldos y restauración |
 | `docs/07_auditoria_normalizacion_consultas_indices.md` | Normalización, consultas e índices con evidencia |

@@ -2,7 +2,7 @@
 
 **Banco Sierra Nevada · Entrega 3 · PostgreSQL 16+**
 
-Implementado en `database/migrations/009_seguridad_roles_vistas.sql`. La idea es simple: **ningún rol de aplicación toca las tablas base**. La aplicación escribe solo a través de funciones `SECURITY DEFINER`; el perfil de análisis solo ve vistas enmascaradas/agregadas.
+Implementado en `database/migrations/009_seguridad_roles_vistas.sql`. La idea es simple: **ningún rol de aplicación toca las tablas base**. La aplicación escribe solo a través de procedimientos `SECURITY DEFINER`; el perfil de análisis solo ve vistas enmascaradas/agregadas.
 
 > `009` crea roles de grupo, así que la reconstrucción debe ejecutarse con un rol que tenga `CREATEROLE` (el superusuario de la instalación). Los usuarios de login se crean aparte (sección 1.1), sin contraseñas en el repositorio.
 
@@ -14,8 +14,8 @@ Se crean dos roles de grupo (`NOLOGIN`). Los usuarios de login se crean aparte, 
 
 | Rol | Para qué | Puede | No puede |
 |---|---|---|---|
-| `rol_app_banco` | Aplicación operativa (cajeros/backend) | Ejecutar `fn_registrar_transaccion` y `fn_historial_cuenta`; leer `v_cuenta_operativa`, `sucursal` y `tipo_transaccion` | `INSERT`, `UPDATE`, `DELETE` sobre cualquier tabla; leer `persona`, `cuenta`, `transaccion` o `auditoria_cuenta` directamente |
-| `rol_analisis` | Perfil de consulta/analítica | Leer `v_analisis_transacciones` y `v_analisis_recaudo_sucursal` | Todo lo demás: tablas base, funciones de negocio, escritura |
+| `rol_app_banco` | Aplicación operativa (cajeros/backend) | Ejecutar `sp_registrar_deposito` y `sp_registrar_retiro`; leer `v_cuenta_operativa`, `sucursal` y `tipo_transaccion` | `INSERT`, `UPDATE`, `DELETE` sobre cualquier tabla; leer `persona`, `cuenta`, `transaccion` o `auditoria_cuenta` directamente |
+| `rol_analisis` | Perfil de consulta/analítica | Leer `v_analisis_transacciones` y `v_analisis_recaudo_sucursal` | Todo lo demás: tablas base, procedimientos de negocio, escritura |
 
 Matriz completa:
 
@@ -25,23 +25,23 @@ Matriz completa:
 | `cliente`, `cliente_sucursal` | — | — |
 | `empleado`, `cajero`, `servicios_generales`, `vigilante_contratista` | — | — |
 | `cuenta` | — (solo la vista) | — |
-| `transaccion`, `impuesto_transaccion` | — (solo funciones) | — |
+| `transaccion`, `impuesto_transaccion` | — (solo procedimientos) | — |
 | `auditoria_cuenta` | — | — |
 | `sucursal`, `tipo_transaccion` | `SELECT` | — |
 | `v_cuenta_operativa` | `SELECT` | — |
 | `v_analisis_transacciones` | — | `SELECT` |
 | `v_analisis_recaudo_sucursal` | — | `SELECT` |
-| `fn_registrar_transaccion` | `EXECUTE` | — |
-| `fn_historial_cuenta` | `EXECUTE` | — |
-| `fn_impuesto_transaccion`, funciones de trigger | — | — |
+| `sp_registrar_deposito` | `EXECUTE` | — |
+| `sp_registrar_retiro` | `EXECUTE` | — |
+| Funciones de trigger | — | — |
 | Secuencias | — | — |
 
 Además:
 
-* `REVOKE ALL … FROM PUBLIC` sobre las funciones nuevas. PostgreSQL concede `EXECUTE` a `PUBLIC` por defecto; sin este revoke, cualquier usuario podría ejecutar la función de negocio.
-* `REVOKE ALL PRIVILEGES ON ALL TABLES/SEQUENCES/FUNCTIONS IN SCHEMA public` para ambos roles antes de conceder, de modo que el script sea idempotente y no herede grants de una ejecución anterior.
-* Las funciones `SECURITY DEFINER` fijan `search_path = public, pg_temp`, para que un esquema malicioso en el `search_path` no secuestre las tablas que consultan.
-* `fn_impuesto_transaccion` no se concede a la aplicación: es un helper interno de `fn_registrar_transaccion`.
+* `REVOKE ALL … FROM PUBLIC` sobre las rutinas nuevas. PostgreSQL concede `EXECUTE` a `PUBLIC` por defecto; sin este revoke, cualquier usuario podría ejecutar los procedimientos de negocio.
+* `REVOKE ALL PRIVILEGES ON ALL TABLES/SEQUENCES/FUNCTIONS/PROCEDURES IN SCHEMA public` para ambos roles antes de conceder, de modo que el script sea idempotente y no herede grants de una ejecución anterior.
+* Los procedimientos `SECURITY DEFINER` fijan `search_path = public, pg_temp`, para que un esquema malicioso en el `search_path` no secuestre las tablas que consultan.
+* Solo se conceden los dos procedimientos públicos; las funciones de trigger no se conceden a la aplicación.
 
 ### 1.1 Crear los usuarios de login
 
@@ -109,8 +109,8 @@ Medidas transversales:
 
 1. **Minimización:** las vistas no exponen lo que el perfil no necesita. El análisis no recibe nombres, cédulas completas, correos, teléfonos ni fechas de nacimiento.
 2. **Enmascaramiento:** cuentas y cajero se muestran parcialmente; el detalle sigue siendo útil para analizar montos, tipos y sucursales.
-3. **Separación de funciones:** la app no escribe tablas; ejecuta funciones acotadas. El análisis no ejecuta funciones ni toca tablas.
-4. **Sin `PUBLIC`:** las funciones de negocio no son ejecutables por cualquiera.
+3. **Separación de funciones:** la app no escribe tablas; ejecuta procedimientos acotados. El análisis no ejecuta procedimientos ni toca tablas.
+4. **Sin `PUBLIC`:** los procedimientos de negocio no son ejecutables por cualquiera.
 5. **Datos ficticios:** el seed usa cédulas, teléfonos y correos inventados (`example.com`), coherente con la política de no usar datos reales en el repositorio.
 
 ### 3.1 Riesgo residual
@@ -160,7 +160,7 @@ SELECT count(*) FROM v_cuenta_operativa;
 
 -- Permitido: la operación de negocio (rollback para no dejar cambios)
 BEGIN;
-SELECT fn_registrar_transaccion('DEPOSITO', 10000, NULL, '4001000001', '52318076', 1);
+CALL sp_registrar_deposito('4001000001', 10000, '52318076', 1);
 ROLLBACK;
 
 -- Denegado
@@ -170,30 +170,30 @@ UPDATE cuenta SET saldo = 0 WHERE numero_cuenta = '4001000001';
 RESET ROLE;
 ```
 
-### 4.3 `PUBLIC` no ejecuta la función
+### 4.3 `PUBLIC` no ejecuta los procedimientos
 
 ```sql
 SELECT has_function_privilege(
     'rol_app_banco',
-    'fn_registrar_transaccion(varchar,numeric,varchar,varchar,varchar,integer)',
+    'sp_registrar_deposito(varchar,numeric,varchar,integer)',
     'EXECUTE'
 );  -- true
 
 SELECT has_function_privilege(
     'rol_analisis',
-    'fn_registrar_transaccion(varchar,numeric,varchar,varchar,varchar,integer)',
+    'sp_registrar_deposito(varchar,numeric,varchar,integer)',
     'EXECUTE'
 );  -- false
 ```
 
-Ese segundo `false` es el que importa: un rol sin concesión explícita no puede ejecutar la función. Para comprobarlo con un usuario real, se crea un login sin roles y se intenta la llamada; debe recibir `permission denied for function`. El `REVOKE … FROM PUBLIC` del script es lo que lo garantiza (PostgreSQL concede `EXECUTE` a `PUBLIC` por defecto).
+Ese segundo `false` es el que importa: un rol sin concesión explícita no puede ejecutar el procedimiento. Para comprobarlo con un usuario real, se crea un login sin roles y se intenta la llamada; debe recibir `permission denied for procedure`. El `REVOKE … FROM PUBLIC` del script es lo que lo garantiza (PostgreSQL concede `EXECUTE` a `PUBLIC` por defecto).
 
 ---
 
 ## 5. Por qué este diseño cumple “privilegios mínimos”
 
-* La aplicación **no puede** cambiar un saldo con un `UPDATE` suelto: solo a través de la función, que valida reglas y audita.
-* El análisis **no puede** leer una tabla base ni ejecutar la función de negocio: su superficie es de dos vistas.
+* La aplicación **no puede** cambiar un saldo con un `UPDATE` suelto: solo a través del procedimiento, que valida reglas y audita.
+* El análisis **no puede** leer una tabla base ni ejecutar los procedimientos de negocio: su superficie es de dos vistas.
 * Ningún rol de aplicación tiene `SELECT` sobre `persona`, `persona_telefono` ni `auditoria_cuenta`.
 * Si se agrega una tabla nueva, no queda expuesta automáticamente: los grants son explícitos y el script parte de `REVOKE ALL`.
 * Los `COMMENT ON COLUMN` marcan las columnas PII en el catálogo, de modo que la protección también es visible para quien inspeccione la base sin leer este documento.

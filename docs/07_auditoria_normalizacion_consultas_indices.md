@@ -72,7 +72,7 @@ Cada una tiene `tipo_empleado`, que siempre vale lo mismo (`'CAJERO'`, `'SERVICI
 **Excepción 2: `cuenta.saldo` es un dato derivado almacenado.**
 Equivale a la suma de depósitos y transferencias recibidas menos retiros, transferencias enviadas e impuestos.
 *Por qué se acepta:* consultarlo sin recorrer todo el historial, y poder imponer `CHECK (saldo >= 0)`. No es una DF dentro de la relación `cuenta` (depende de filas de otra tabla), pero sí redundancia.
-*Control del riesgo:* solo `fn_registrar_transaccion` lo modifica, en la misma transacción que el movimiento; un trigger audita cada cambio; y la prueba de restauración compara `suma_saldos` entre origen y copia. La función `fn_historial_cuenta` reconstruye el saldo desde los movimientos y coincide con `cuenta.saldo` en las 14 cuentas.
+*Control del riesgo:* solo los procedimientos de registro lo modifican, en la misma transacción que el movimiento; un trigger audita cada cambio; y la prueba de restauración compara `suma_saldos` entre origen y copia. La consulta Q9 reconstruye los movimientos y su cargo/abono, y el saldo final coincide con `cuenta.saldo` en las 14 cuentas.
 
 **Excepción 3: `transaccion.id_sucursal` podría deducirse del cajero.**
 El cajero está asignado a una sucursal (`empleado.id_sucursal`), así que parece haber una dependencia transitiva transacción → cajero → sucursal.
@@ -125,7 +125,7 @@ psql -d banco_sierra_nevada -f database/consultas/banco_consultas.sql
 | Q6 | ¿Cuánto procesó cada cajero? | Miguel Arzuaga 12 ($30.500.000), Rosa Fuentes 10 ($24.500.000), Ricardo Salas 9 ($33.600.000), Yurleidis Carrillo 7 ($18.800.000), Dayana Ospino 5 ($11.700.000) |
 | Q7 | ¿Qué cuentas superan el saldo promedio de las activas? | 6 cuentas, de la 4001000010 ($9.696.000) a la 4001000003 ($5.793.200) |
 | Q8 | ¿Cuáles son los 5 mejores clientes por saldo? | Carlos Rincón, Jorge Castilla, Camila Pérez, Luisa Barros, Andrés Molina |
-| Q9 | ¿Cuál es el estado de cuenta de la 4001000001? | 5 movimientos; saldo acumulado final $4.488.000 |
+| Q9 | ¿Qué movimientos tuvo la cuenta 4001000001? | 5 movimientos con su cargo/abono; el saldo final de la cuenta es $4.488.000 |
 | Q10 | ¿Quién mueve dinero entre sus propias cuentas? | Camila Pérez (transacción 25, $2.000.000) y Carlos Rincón (36, $3.000.000) |
 | Q11 | ¿Cuánto cuesta la nómina fija de cada sede? | Valledupar Centro $5.902.715 · Aguachica $3.801.810 · Bosconia $2.000.905 · Codazzi $2.000.905 |
 
@@ -160,7 +160,7 @@ Crea `banco_sierra_nevada_volumen`, la llena, ejecuta las mediciones, guarda el 
 
 ### 3.2 Caso A — Movimientos de una cuenta
 
-**Consulta** (es el núcleo de `fn_historial_cuenta` y de cualquier reclamación):
+**Consulta** (es el núcleo de cualquier historial de cuenta y de una reclamación):
 
 ```sql
 SELECT id_transaccion, fecha_hora, tipo_transaccion, monto

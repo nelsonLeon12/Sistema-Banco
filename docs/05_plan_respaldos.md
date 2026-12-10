@@ -12,7 +12,7 @@ Este documento define cómo se protege la información del sistema, dónde se gu
 |---|---|---|
 | Datos (clientes, cuentas, transacciones, impuestos) | Sí | `pg_dump` |
 | Estructura (tablas, restricciones, índices, vistas) | Sí | `pg_dump` |
-| Funciones y triggers (`fn_*`, `trg_*`) | Sí | `pg_dump` |
+| Procedimientos, funciones de trigger y triggers (`sp_*`, `fn_*`, `trg_*`) | Sí | `pg_dump` |
 | Bitácora `auditoria_cuenta` | Sí | `pg_dump` (es una tabla más) |
 | Privilegios (GRANT) sobre los objetos | Sí | `pg_dump` |
 | **Roles** (usuarios del servidor) | **Aparte** | `pg_dumpall --roles-only` |

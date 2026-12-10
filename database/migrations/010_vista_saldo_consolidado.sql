@@ -1,11 +1,6 @@
--- =====================================================================
+
 -- 011_vista_saldo_consolidado.sql
--- Vista del banco de consultas (Entrega 2, punto 5): saldo consolidado de
--- cada cliente. Responde la pregunta del planteamiento "¿cuál es el saldo
--- consolidado de un cliente que tiene varias cuentas?".
--- Contiene cédula y nombre (datos personales): NO se otorga a ningún rol de
--- aplicación; solo la ve el propietario de la base. Requiere 001 a 010.
--- =====================================================================
+
 BEGIN;
 
 CREATE VIEW v_saldo_consolidado_cliente AS

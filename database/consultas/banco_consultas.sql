@@ -14,7 +14,7 @@
 --   Subconsulta ........................... Q7
 --   CTE ................................... Q3
 --   Vista creada y consultada ............ Q8 (vista creada en la migración 011)
--- Además: Q9 usa una función de negocio y Q11 usa la vista de remuneración.
+-- Además: Q9 arma el historial de una cuenta con LEFT JOIN y Q11 usa la vista de remuneración.
 --
 -- Nota sobre totales: cuando se suma, se agrega SOBRE la tabla correcta y no
 -- después de reunir tablas que multiplican filas (error clásico de "totales
@@ -161,11 +161,25 @@ ORDER BY saldo_total DESC
 LIMIT 5;
 
 \echo
-\echo '=== Q9. Estado de cuenta de la 4001000001 (función de negocio)'
--- Pregunta: ¿qué movimientos tuvo una cuenta y cuál fue su saldo después de cada uno?
--- Técnica: función fn_historial_cuenta (migración 007), que aplica la regla del
--- impuesto y calcula el saldo acumulado.
-SELECT * FROM fn_historial_cuenta('4001000001');
+\echo '=== Q9. Movimientos de la cuenta 4001000001 ==='
+-- Pregunta: ¿qué movimientos tuvo una cuenta y cuánto se debitó o acreditó?
+-- Técnica: LEFT JOIN con impuesto_transaccion y CASE para separar cargo y abono.
+SELECT t.id_transaccion,
+       t.fecha_hora AT TIME ZONE 'America/Bogota'                 AS fecha_hora,
+       t.tipo_transaccion,
+       t.monto,
+       COALESCE(i.valor_impuesto, 0)                              AS impuesto,
+       CASE WHEN t.cuenta_origen = '4001000001'
+            THEN t.monto + COALESCE(i.valor_impuesto, 0)
+            ELSE 0 END                                            AS cargo,
+       CASE WHEN t.cuenta_destino = '4001000001'
+            THEN t.monto
+            ELSE 0 END                                            AS abono
+FROM transaccion t
+LEFT JOIN impuesto_transaccion i ON i.id_transaccion = t.id_transaccion
+WHERE t.cuenta_origen = '4001000001'
+   OR t.cuenta_destino = '4001000001'
+ORDER BY t.fecha_hora, t.id_transaccion;
 
 \echo
 \echo '=== Q10. Transferencias entre cuentas propias'

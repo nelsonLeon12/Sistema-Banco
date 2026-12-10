@@ -10,7 +10,7 @@ SELECT 'filas en transaccion: ' || count(*) FROM transaccion;
 
 -- ---------------------------------------------------------------------
 -- CASO A · Movimientos de una cuenta (estado de cuenta, reclamaciones)
--- Consulta: es el núcleo de fn_historial_cuenta.
+-- Consulta: es el núcleo de cualquier historial de cuenta.
 -- ---------------------------------------------------------------------
 \echo
 \echo '######## CASO A: movimientos de la cuenta 4001000001'

@@ -1,8 +1,6 @@
--- =====================================================================
+
 -- 005_vistas_base.sql
--- Vistas que materializan atributos DERIVADOS del modelo conceptual
--- (edad y remuneración). No almacenan datos redundantes.
--- =====================================================================
+
 BEGIN;
 
 -- Edad calculada a partir de la fecha de nacimiento.
@@ -14,10 +12,6 @@ SELECT p.cedula,
        EXTRACT(YEAR FROM age(CURRENT_DATE, p.fecha_nacimiento))::INT AS edad
 FROM persona p;
 
--- Remuneración de cada empleado según su tipo:
---   CAJERO              → salario mínimo del año en curso + bono
---   SERVICIOS_GENERALES → salario mínimo del año en curso
---   VIGILANTE           → se paga por hora (remuneracion_mensual queda NULL)
 CREATE VIEW v_remuneracion_empleado AS
 SELECT e.cedula,
        e.id_sucursal,
