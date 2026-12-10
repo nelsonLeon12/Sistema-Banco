@@ -4,7 +4,7 @@
 
 -- TRIGGER 1: BEFORE INSERT (Validación de negocio)
 
-CREATE OR REPLACE FUNCTION fn_fecha_no_futura() RETURNS trigger
+CREATE FUNCTION fn_fecha_no_futura() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF NEW.fecha_hora > now() THEN
@@ -31,7 +31,7 @@ CREATE TABLE log_cuenta (
     cuando         TIMESTAMPTZ  NOT NULL DEFAULT now()
 );
 
-CREATE OR REPLACE FUNCTION fn_log_saldo() RETURNS trigger
+CREATE FUNCTION fn_log_saldo() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
     IF OLD.saldo <> NEW.saldo THEN
