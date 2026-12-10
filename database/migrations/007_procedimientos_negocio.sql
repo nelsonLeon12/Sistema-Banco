@@ -16,8 +16,6 @@ CREATE PROCEDURE sp_registrar_deposito(
     p_id_sucursal    INTEGER
 )
 LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, pg_temp
 AS $$
 DECLARE
     v_estado VARCHAR(10);
@@ -75,8 +73,6 @@ CREATE PROCEDURE sp_registrar_retiro(
     p_id_sucursal   INTEGER
 )
 LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public, pg_temp
 AS $$
 DECLARE
     v_estado   VARCHAR(10);
@@ -107,22 +103,11 @@ BEGIN
             p_cuenta_origen, v_estado;
     END IF;
 
-    IF NOT EXISTS (
-        SELECT 1
-        FROM cajero c
-        JOIN empleado e ON e.cedula = c.cedula
-        WHERE c.cedula = p_cedula_cajero
-          AND e.id_sucursal = p_id_sucursal
-    ) THEN
-        RAISE EXCEPTION 'El cajero % no existe o no pertenece a la sucursal %.',
-            p_cedula_cajero, p_id_sucursal;
-    END IF;
-
     SELECT tasa_impuesto INTO v_tasa
     FROM tipo_transaccion
     WHERE codigo = 'RETIRO';
 
-    v_impuesto := ROUND(p_monto * v_tasa, 2);
+    v_impuesto = ROUND(p_monto * v_tasa, 2);
 
     IF v_saldo < p_monto + v_impuesto THEN
         RAISE EXCEPTION 'Saldo insuficiente en la cuenta %: disponible %, requerido %.',
@@ -145,10 +130,3 @@ BEGIN
     WHERE numero_cuenta = p_cuenta_origen;
 END;
 $$;
-
-
-COMMENT ON PROCEDURE sp_registrar_deposito(VARCHAR, NUMERIC, VARCHAR, INTEGER) IS
-    'Registra un depósito: valida cuenta y cajero, inserta el hecho y suma el saldo.';
-
-COMMENT ON PROCEDURE sp_registrar_retiro(VARCHAR, NUMERIC, VARCHAR, INTEGER) IS
-    'Registra un retiro: valida cuenta, cajero y saldo, cobra el 4x1000 y resta el saldo.';
